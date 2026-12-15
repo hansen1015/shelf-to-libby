@@ -333,7 +333,22 @@ function render() {
     return `<tr><td class="book"><div class="t">${esc(b.title)}</div><div class="a">${esc(b.author)}</div></td><td class="cell">${cells}</td></tr>`;
   }).join('');
 }
-['fAvail', 'fOwned', 'sort'].forEach(id => $(id).addEventListener('change', render));
+// Remember filter and sort settings
+const SETTING_IDS = ['fAvail', 'fOwned', 'sort'];
+function loadSettings() {
+  try {
+    const st = JSON.parse(localStorage.getItem('settings') || '{}');
+    if ('fAvail' in st) $('fAvail').checked = !!st.fAvail;
+    if ('fOwned' in st) $('fOwned').checked = !!st.fOwned;
+    if (st.sort && [...$('sort').options].some(o => o.value === st.sort)) $('sort').value = st.sort;
+  } catch (e) {}
+}
+function saveSettings() {
+  localStorage.setItem('settings', JSON.stringify({
+    fAvail: $('fAvail').checked, fOwned: $('fOwned').checked, sort: $('sort').value }));
+}
+SETTING_IDS.forEach(id => $(id).addEventListener('change', () => { saveSettings(); render(); }));
+loadSettings();
 
 $('clear').onclick = () => {
   if (!confirm('Forget the saved book list and results?')) return;
