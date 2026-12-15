@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Goodreads → Libby availability</title>
+<style>
+  :root { --bg:#faf7f2; --card:#fff; --ink:#2b2a28; --mute:#77726b; --line:#e7e1d8; --accent:#b4552d;
+          --ok:#2e7d4f; --wait:#b7791f; --none:#9a948b; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#1c1b19; --card:#262522; --ink:#ece8e1; --mute:#9b958b; --line:#3a3834; --accent:#e0825a;
+            --ok:#5fbf86; --wait:#e0b25a; --none:#7c776f; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:880px; margin:0 auto; padding:28px 18px 80px; }
+  h1 { font-size:24px; margin:0 0 4px; }
+  .sub { color:var(--mute); margin:0 0 24px; }
+  section.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:16px; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  h2 span.n { display:inline-block; width:22px; height:22px; line-height:22px; text-align:center; border-radius:50%;
+              background:var(--accent); color:#fff; font-size:12px; margin-right:8px; }
+  input[type=text], select { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px;
+              background:var(--bg); color:var(--ink); }
+  input[type=text] { width:100%; }
+  button { font:inherit; padding:8px 14px; border-radius:8px; border:1px solid var(--accent); background:var(--accent);
+           color:#fff; cursor:pointer; }
+  button.ghost { background:transparent; color:var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .chip { display:inline-flex; gap:6px; align-items:center; background:var(--bg); border:1px solid var(--line);
+          border-radius:999px; padding:3px 6px 3px 12px; font-size:13px; }
+  .chip b { cursor:pointer; color:var(--mute); padding:0 6px; }
+  .hint { color:var(--mute); font-size:13px; margin:8px 0 0; }
+  .results { list-style:none; margin:8px 0 0; padding:0; }
+  .results li { padding:7px 10px; border:1px solid var(--line); border-radius:8px; margin-top:6px; cursor:pointer; }
+  .results li:hover { border-color:var(--accent); }
+  table { width:100%; border-collapse:collapse; }
+  th { text-align:left; font-size:12px; color:var(--mute); font-weight:600; padding:6px 8px; border-bottom:1px solid var(--line); }
+  td { padding:9px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  td.book .t { font-weight:600; }
+  td.book .a { color:var(--mute); font-size:13px; }
+  .tag { display:inline-block; font-size:12px; font-weight:600; padding:1px 8px; border-radius:999px; border:1px solid currentColor; white-space:nowrap; }
+  .ok { color:var(--ok); } .wait { color:var(--wait); } .none { color:var(--none); }
+  .lib { font-size:12px; color:var(--mute); }
+  .cell > div { margin-bottom:5px; }
+  a { color:var(--accent); }
+  .bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; margin:10px 0; }
+  .bar i { display:block; height:100%; width:0; background:var(--accent); transition:width .2s; }
+  .filters label { margin-right:14px; font-size:13px; }
+  details { margin-top:6px; } summary { cursor:pointer; color:var(--accent); }
+  ol { padding-left:20px; margin:8px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Goodreads → Libby availability</h1>
+  <p class="sub">See which books on your Goodreads “Want to read” shelf your library has on Libby, and how long the wait is.</p>
+
+  <section class="card">
+    <h2><span class="n">1</span>Your Goodreads shelf</h2>
+    <div class="row">
+      <input type="file" id="csv" accept=".csv">
+    </div>
+    <p class="hint" id="csvInfo">Upload your Goodreads export. Only books on the <b>to-read</b> shelf are used.</p>
+    <details>
+      <summary>How do I get this file?</summary>
+      <ol>
+        <li>Open <a href="https://www.goodreads.com/review/import" target="_blank" rel="noopener">goodreads.com/review/import</a> (signed in).</li>
+        <li>Click <b>Export Library</b>, wait a moment, then download <code>goodreads_library_export.csv</code>.</li>
+        <li>Upload it here. It is read in your browser and never sent anywhere.</li>
+      </ol>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2><span class="n">2</span>Your Libby libraries</h2>
+    <div class="row" id="libChips"></div>
+    <div class="row" style="margin-top:10px">
+      <input type="text" id="libQ" placeholder="Search library name, e.g. “Los Angeles Public”, “NLB”, “Toronto”" style="flex:1;min-width:220px">
+      <button id="libBtn" class="ghost">Search</button>
+    </div>
+    <ul class="results" id="libResults"></ul>
+    <p class="hint">Add every library you have a card for. Libby shows the same catalogue as the library's OverDrive site, so no login is needed to check availability.</p>
+  </section>
+
+  <section class="card">
+    <h2><span class="n">3</span>Check availability</h2>
+    <div class="row">
+      <button id="go" disabled>Check my to-read list</button>
+      <span id="status" class="hint" style="margin:0"></span>
+    </div>
+    <div class="bar" id="bar" hidden><i></i></div>
+  </section>
+
+  <section class="card" id="out" hidden>
+    <div class="row filters" style="justify-content:space-between">
+      <div>
+        <label><input type="checkbox" id="fAvail"> Available now only</label>
+        <label><input type="checkbox" id="fOwned"> Hide books no library has</label>
+      </div>
+      <select id="sort">
+        <option value="avail">Sort: best availability</option>
+        <option value="title">Sort: title</option>
+        <option value="shelf">Sort: Goodreads order</option>
+      </select>
+    </div>
+    <table>
+      <thead><tr><th>Book</th><th>At your libraries</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </section>
+
+  <p class="hint">Not affiliated with Goodreads, Libby or OverDrive. Availability comes from OverDrive's public catalogue API and can lag a few minutes. Matching is by title and author, so double-check edge cases.</p>
+</main>
+
+<script>
+const API = 'https://thunder.api.overdrive.com/v2';
+const $ = id => document.getElementById(id);
+let books = [];          // {title, author, isbns[], idx}
+let libs = JSON.parse(localStorage.getItem('libs') || '[]');   // {key,name}
+let results = new Map(); // idx -> {libKey: match|null}
+
+// ---------- CSV ----------
+function parseCSV(text) {
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i+1] === '"') { f += '"'; i++; } else q = false; }
+      else f += c;
+    } else if (c === '"') q = true;
+    else if (c === ',') { row.push(f); f = ''; }
+    else if (c === '\n') { row.push(f); rows.push(row); row = []; f = ''; }
+    else if (c !== '\r') f += c;
+  }
+  if (f || row.length) { row.push(f); rows.push(row); }
+  return rows;
+}
+const cleanIsbn = s => (s || '').replace(/[="\s-]/g, '');
+
+$('csv').addEventListener('change', async e => {
+  const file = e.target.files[0]; if (!file) return;
+  const rows = parseCSV(await file.text());
+  const h = rows.shift().map(x => x.trim());
+  const col = n => h.indexOf(n);
+  const cT = col('Title'), cA = col('Author'), cI = col('ISBN'), cI13 = col('ISBN13'), cS = col('Exclusive Shelf');
+  if (cT < 0 || cS < 0) { $('csvInfo').textContent = 'That doesn’t look like a Goodreads export (missing Title / Exclusive Shelf columns).'; return; }
+  books = rows.filter(r => r[cS] === 'to-read').map((r, idx) => ({
+    idx, title: r[cT], author: r[cA],
+    isbns: [cleanIsbn(r[cI13]), cleanIsbn(r[cI])].filter(Boolean)
+  }));
+  $('csvInfo').textContent = `${books.length} books on your to-read shelf.`;
+  refreshGo();
+});
+
+// ---------- Libraries ----------
+function renderLibs() {
+  $('libChips').innerHTML = '';
+  libs.forEach((l, i) => {
+    const c = document.createElement('span'); c.className = 'chip';
+    c.innerHTML = `${esc(l.name)}<b title="Remove">×</b>`;
+    c.querySelector('b').onclick = () => { libs.splice(i, 1); saveLibs(); };
+    $('libChips').appendChild(c);
+  });
+  if (!libs.length) $('libChips').innerHTML = '<span class="hint" style="margin:0">None added yet.</span>';
+}
+function saveLibs() { localStorage.setItem('libs', JSON.stringify(libs)); renderLibs(); refreshGo(); }
+function refreshGo() { $('go').disabled = !(books.length && libs.length); }
+
+async function searchLibs() {
+  const q = $('libQ').value.trim(); if (!q) return;
+  const ul = $('libResults'); ul.innerHTML = '<li>Searching…</li>';
+  try {
+    const r = await fetch(`${API}/libraries?query=${encodeURIComponent(q)}`);
+    const d = await r.json();
+    const items = (d.items || []).slice(0, 8);
+    ul.innerHTML = items.length ? '' : '<li>No libraries found.</li>';
+    items.forEach(it => {
+      const li = document.createElement('li');
+      li.textContent = it.name;
+      li.onclick = () => {
+        if (!libs.some(l => l.key === it.preferredKey)) libs.push({ key: it.preferredKey, name: it.name });
+        ul.innerHTML = ''; $('libQ').value = ''; saveLibs();
+      };
+      ul.appendChild(li);
+    });
+  } catch (e) { ul.innerHTML = '<li>Search failed. Check your connection.</li>'; }
+}
+$('libBtn').onclick = searchLibs;
+$('libQ').addEventListener('keydown', e => e.key === 'Enter' && searchLibs());
+
+// ---------- Matching ----------
+const norm = s => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+  .replace(/\(.*?\)/g, ' ').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+const mainTitle = s => norm((s || '').split(/[:(]/)[0]);
+const lastName = s => norm(s).split(' ').filter(Boolean).pop() || '';
+
+function pickMatches(book, items) {
+  const bt = mainTitle(book.title), bl = lastName(book.author);
+  return items.filter(it => {
+    const isbnHit = (it.formats || []).some(f => (f.identifiers || []).some(id => id.type === 'ISBN' && book.isbns.includes(id.value)));
+    if (isbnHit) return true;
+    const t = mainTitle(it.title);
+    const authorOk = norm(it.firstCreatorName || '').includes(bl) || (it.sortTitle && false);
+    return t === bt && authorOk;
+  });
+}
+function summarise(matches) {
+  if (!matches.length) return null;
+  // best = available first, then shortest wait
+  const rank = m => m.isAvailable ? -1 : (m.estimatedWaitDays ?? 9999);
+  matches.sort((a, b) => rank(a) - rank(b));
+  const best = matches[0];
+  return {
+    id: best.id, type: best.type?.name || '', avail: !!best.isAvailable,
+    copies: best.ownedCopies, free: best.availableCopies, holds: best.holdsCount,
+    wait: best.estimatedWaitDays, holdable: best.isHoldable,
+    kinds: [...new Set(matches.map(m => m.type?.name).filter(Boolean))],
+    all: matches.map(m => ({ id: m.id, type: m.type?.name, avail: !!m.isAvailable, wait: m.estimatedWaitDays, holds: m.holdsCount }))
+  };
+}
+async function lookup(book, lib) {
+  const q = `${book.title.split(/[:(]/)[0]} ${book.author}`;
+  const url = `${API}/libraries/${lib.key}/media?query=${encodeURIComponent(q)}&perPage=12&page=1`;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const r = await fetch(url);
+      if (r.status === 429) { await sleep(1500 * (attempt + 1)); continue; }
+      if (!r.ok) throw new Error(r.status);
+      const d = await r.json();
+      return summarise(pickMatches(book, d.items || []));
+    } catch (e) { if (attempt === 2) return { error: true }; await sleep(600); }
+  }
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// ---------- Run ----------
+$('go').onclick = async () => {
+  results = new Map(); books.forEach(b => results.set(b.idx, {}));
+  const jobs = []; books.forEach(b => libs.forEach(l => jobs.push([b, l])));
+  let done = 0, next = 0;
+  $('go').disabled = true; $('bar').hidden = false; $('out').hidden = false;
+  const tick = () => {
+    $('bar').firstElementChild.style.width = (100 * done / jobs.length) + '%';
+    $('status').textContent = `Checked ${done} / ${jobs.length}`;
+  };
+  async function worker() {
+    while (next < jobs.length) {
+      const [b, l] = jobs[next++];
+      results.get(b.idx)[l.key] = await lookup(b, l);
+      done++; tick(); if (done % 5 === 0) render();
+    }
+  }
+  tick();
+  await Promise.all(Array.from({ length: 4 }, worker));
+  $('status').textContent = `Done. ${books.length} books × ${libs.length} librar${libs.length > 1 ? 'ies' : 'y'}.`;
+  $('go').disabled = false; render();
+};
+
+// ---------- Render ----------
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
+function score(b) {
+  let best = 1e9;
+  for (const v of Object.values(results.get(b.idx) || {})) {
+    if (!v || v.error) continue;
+    best = Math.min(best, v.avail ? -1 : (v.wait ?? 9998));
+  }
+  return best;
+}
+function render() {
+  let list = books.slice();
+  if ($('fAvail').checked) list = list.filter(b => score(b) === -1);
+  if ($('fOwned').checked) list = list.filter(b => score(b) < 1e9);
+  const s = $('sort').value;
+  if (s === 'avail') list.sort((a, b) => score(a) - score(b));
+  else if (s === 'title') list.sort((a, b) => a.title.localeCompare(b.title));
+  $('rows').innerHTML = list.map(b => {
+    const r = results.get(b.idx) || {};
+    const cells = libs.map(l => {
+      const v = r[l.key];
+      let tag;
+      if (v === undefined) tag = '<span class="tag none">…</span>';
+      else if (v === null) tag = '<span class="tag none">Not found</span>';
+      else if (v.error) tag = '<span class="tag none">Error</span>';
+      else {
+        const link = `https://${l.key}.overdrive.com/media/${v.id}`;
+        const kinds = esc(v.kinds.join(' + '));
+        tag = v.avail
+          ? `<a href="${link}" target="_blank" rel="noopener" class="tag ok">Available now</a> <span class="lib">${kinds}</span>`
+          : `<a href="${link}" target="_blank" rel="noopener" class="tag wait">${v.holds ?? '?'} on hold${v.wait != null ? ` · ~${v.wait}d` : ''}</a> <span class="lib">${kinds}</span>`;
+      }
+      return `<div>${tag} <span class="lib">${esc(l.name)}</span></div>`;
+    }).join('');
+    return `<tr><td class="book"><div class="t">${esc(b.title)}</div><div class="a">${esc(b.author)}</div></td><td class="cell">${cells}</td></tr>`;
+  }).join('');
+}
+['fAvail', 'fOwned', 'sort'].forEach(id => $(id).addEventListener('change', render));
+
+renderLibs();
+</script>
+</body>
+</html>
