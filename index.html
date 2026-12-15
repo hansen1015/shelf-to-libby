@@ -102,6 +102,11 @@
         <label><input type="checkbox" id="fAvail"> Available now only</label>
         <label><input type="checkbox" id="fOwned"> Hide books no library has</label>
       </div>
+      <select id="fmt">
+        <option value="all">eBooks + audiobooks</option>
+        <option value="ebook">eBooks only</option>
+        <option value="audiobook">Audiobooks only</option>
+      </select>
       <select id="sort">
         <option value="avail">Sort: best availability</option>
         <option value="title">Sort: title</option>
@@ -246,29 +251,53 @@ function pickMatches(book, items) {
 }
 function summarise(matches) {
   if (!matches.length) return null;
-  // best = available first, then shortest wait
+  // keep the best copy per media type (eBook / Audiobook): available first, then shortest wait
   const rank = m => m.isAvailable ? -1 : (m.estimatedWaitDays ?? 9999);
-  matches.sort((a, b) => rank(a) - rank(b));
-  const best = matches[0];
-  return {
-    id: best.id, type: best.type?.name || '', avail: !!best.isAvailable,
-    copies: best.ownedCopies, free: best.availableCopies, holds: best.holdsCount,
-    wait: best.estimatedWaitDays, holdable: best.isHoldable,
-    kinds: [...new Set(matches.map(m => m.type?.name).filter(Boolean))],
-    all: matches.map(m => ({ id: m.id, type: m.type?.name, avail: !!m.isAvailable, wait: m.estimatedWaitDays, holds: m.holdsCount }))
-  };
+  const types = {};
+  matches.forEach(m => {
+    const t = m.type?.id === 'audiobook' ? 'audiobook' : 'ebook';
+    if (!types[t] || rank(m) < types[t]._r) {
+      types[t] = { _r: rank(m), id: m.id, avail: !!m.isAvailable, holds: m.holdsCount, wait: m.estimatedWaitDays, copies: m.ownedCopies };
+    }
+  });
+  Object.values(types).forEach(v => delete v._r);
+  return { types };
+}
+// Results saved by an older version used a different shape; convert on the fly.
+function typesOf(v) {
+  if (!v || v.error) return null;
+  if (v.types) return v.types;
+  const t = {};
+  (v.all || []).forEach(m => {
+    const k = /audio/i.test(m.type || '') ? 'audiobook' : 'ebook';
+    const r = x => x.avail ? -1 : (x.wait ?? 9999);
+    if (!t[k] || r(m) < r(t[k])) t[k] = { id: m.id, avail: m.avail, holds: m.holds, wait: m.wait };
+  });
+  return t;
+}
+async function fetchItems(url) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const r = await fetch(url);
+    if (r.status === 429) { await sleep(1500 * (attempt + 1)); continue; }
+    if (!r.ok) throw new Error(r.status);
+    return (await r.json()).items || [];
+  }
+  throw new Error('rate limited');
 }
 async function lookup(book, lib) {
-  const q = `${book.title.split(/[:(]/)[0]} ${book.author}`;
-  const url = `${API}/libraries/${lib.key}/media?query=${encodeURIComponent(q)}&perPage=12&page=1`;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const q = encodeURIComponent(`${book.title.split(/[:(]/)[0]} ${book.author}`);
+  const base = `${API}/libraries/${lib.key}/media?query=${q}&perPage=12&page=1`;
+  for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const r = await fetch(url);
-      if (r.status === 429) { await sleep(1500 * (attempt + 1)); continue; }
-      if (!r.ok) throw new Error(r.status);
-      const d = await r.json();
-      return summarise(pickMatches(book, d.items || []));
-    } catch (e) { if (attempt === 2) return { error: true }; await sleep(600); }
+      // one general search, plus one limited to audiobook formats so audiobooks aren't crowded out
+      const [all, audio] = await Promise.all([
+        fetchItems(base),
+        fetchItems(base + '&format=audiobook-overdrive,audiobook-mp3')
+      ]);
+      const seen = new Set();
+      const items = [...all, ...audio].filter(i => !seen.has(i.id) && seen.add(i.id));
+      return summarise(pickMatches(book, items));
+    } catch (e) { if (attempt === 1) return { error: true }; await sleep(600); }
   }
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -298,11 +327,14 @@ $('go').onclick = async () => {
 
 // ---------- Render ----------
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]));
+const KINDS = { ebook: 'eBook', audiobook: 'Audiobook' };
+function wantedKinds() { const f = $('fmt').value; return f === 'all' ? ['ebook', 'audiobook'] : [f]; }
 function score(b) {
   let best = 1e9;
+  const want = wantedKinds();
   for (const v of Object.values(results.get(b.idx) || {})) {
-    if (!v || v.error) continue;
-    best = Math.min(best, v.avail ? -1 : (v.wait ?? 9998));
+    const t = typesOf(v); if (!t) continue;
+    for (const k of want) if (t[k]) best = Math.min(best, t[k].avail ? -1 : (t[k].wait ?? 9998));
   }
   return best;
 }
@@ -313,39 +345,44 @@ function render() {
   const s = $('sort').value;
   if (s === 'avail') list.sort((a, b) => score(a) - score(b));
   else if (s === 'title') list.sort((a, b) => a.title.localeCompare(b.title));
+  const want = wantedKinds();
   $('rows').innerHTML = list.map(b => {
     const r = results.get(b.idx) || {};
     const cells = libs.map(l => {
       const v = r[l.key];
-      let tag;
-      if (v === undefined) tag = `<span class="tag none">${running ? '…' : 'Not checked'}</span>`;
-      else if (v === null) tag = '<span class="tag none">Not found</span>';
-      else if (v.error) tag = '<span class="tag none">Error</span>';
-      else {
-        const link = `https://${l.key}.overdrive.com/media/${v.id}`;
-        const kinds = esc(v.kinds.join(' + '));
-        tag = v.avail
-          ? `<a href="${link}" target="_blank" rel="noopener" class="tag ok">Available now</a> <span class="lib">${kinds}</span>`
-          : `<a href="${link}" target="_blank" rel="noopener" class="tag wait">${v.holds ?? '?'} on hold${v.wait != null ? ` · ~${v.wait}d` : ''}</a> <span class="lib">${kinds}</span>`;
-      }
-      return `<div>${tag} <span class="lib">${esc(l.name)}</span></div>`;
+      const name = `<span class="lib">${esc(l.name)}</span>`;
+      if (v === undefined) return `<div><span class="tag none">${running ? '…' : 'Not checked'}</span> ${name}</div>`;
+      if (v === null) return `<div><span class="tag none">Not found</span> ${name}</div>`;
+      if (v.error) return `<div><span class="tag none">Error</span> ${name}</div>`;
+      const t = typesOf(v);
+      const lines = want.map(k => {
+        const m = t[k];
+        if (!m) return `<div><span class="tag none">No ${KINDS[k].toLowerCase()}</span> <span class="lib">${KINDS[k]}</span> ${name}</div>`;
+        const link = `https://${l.key}.overdrive.com/media/${m.id}`;
+        const tag = m.avail
+          ? `<a href="${link}" target="_blank" rel="noopener" class="tag ok">Available now</a>`
+          : `<a href="${link}" target="_blank" rel="noopener" class="tag wait">${m.holds ?? '?'} on hold${m.wait != null ? ` · ~${m.wait}d` : ''}</a>`;
+        return `<div>${tag} <span class="lib">${KINDS[k]}</span> ${name}</div>`;
+      });
+      return lines.join('');
     }).join('');
     return `<tr><td class="book"><div class="t">${esc(b.title)}</div><div class="a">${esc(b.author)}</div></td><td class="cell">${cells}</td></tr>`;
   }).join('');
 }
 // Remember filter and sort settings
-const SETTING_IDS = ['fAvail', 'fOwned', 'sort'];
+const SETTING_IDS = ['fAvail', 'fOwned', 'sort', 'fmt'];
 function loadSettings() {
   try {
     const st = JSON.parse(localStorage.getItem('settings') || '{}');
     if ('fAvail' in st) $('fAvail').checked = !!st.fAvail;
     if ('fOwned' in st) $('fOwned').checked = !!st.fOwned;
     if (st.sort && [...$('sort').options].some(o => o.value === st.sort)) $('sort').value = st.sort;
+    if (st.fmt && [...$('fmt').options].some(o => o.value === st.fmt)) $('fmt').value = st.fmt;
   } catch (e) {}
 }
 function saveSettings() {
   localStorage.setItem('settings', JSON.stringify({
-    fAvail: $('fAvail').checked, fOwned: $('fOwned').checked, sort: $('sort').value }));
+    fAvail: $('fAvail').checked, fOwned: $('fOwned').checked, sort: $('sort').value, fmt: $('fmt').value }));
 }
 SETTING_IDS.forEach(id => $(id).addEventListener('change', () => { saveSettings(); render(); }));
 loadSettings();

@@ -17,7 +17,7 @@ Check which books on your Goodreads **Want to read** shelf your library has on *
 
    Click a result to open the title on your library's site, where you can borrow it or place a hold in Libby.
 
-Filters let you show only books available now, hide books no library has, and sort by availability or title.
+Each library shows eBook and Audiobook on separate lines. Filters let you show only books available now, hide books no library has, choose eBooks only, audiobooks only or both, and sort by availability or title.
 
 ## Why a CSV and no login?
 
@@ -26,7 +26,7 @@ Filters let you show only books available now, hide books no library has, and so
 
 ## Privacy
 
-Everything runs in your browser. Your CSV is never uploaded. The page sends only book titles/authors to OverDrive's public catalogue API (`thunder.api.overdrive.com`) to look up availability. Your chosen libraries, filter and sort settings, your to-read list (titles and authors only) and the last results are saved in your browser's `localStorage`, so they're still there next visit. Nothing is refreshed until you upload a new CSV (to replace the list) or click **Check my to-read list** (to refresh availability). **Forget saved list** deletes it.
+Everything runs in your browser. Your CSV is never uploaded. The page sends only book titles/authors to OverDrive's public catalogue API (`thunder.api.overdrive.com`) to look up availability. Your chosen libraries, filter, format and sort settings, your to-read list (titles and authors only) and the last results are saved in your browser's `localStorage`, so they're still there next visit. Nothing is refreshed until you upload a new CSV (to replace the list) or click **Check my to-read list** (to refresh availability). **Forget saved list** deletes it.
 
 ## Limitations
 
