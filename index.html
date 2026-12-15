@@ -174,15 +174,26 @@ async function searchLibs() {
   const q = $('libQ').value.trim(); if (!q) return;
   const ul = $('libResults'); ul.innerHTML = '<li>Searching…</li>';
   try {
-    const r = await fetch(`${API}/libraries?query=${encodeURIComponent(q)}`);
+    const r = await fetch(`https://locate.libbyapp.com/autocomplete/${encodeURIComponent(q)}`);
     const d = await r.json();
-    const items = (d.items || []).slice(0, 8);
-    ul.innerHTML = items.length ? '' : '<li>No libraries found.</li>';
-    items.forEach(it => {
+    // Libby returns branches; each belongs to one or more library systems. Collapse to unique systems.
+    const systems = new Map();
+    (d.branches || []).forEach(br => (br.systems || []).forEach(sy => {
+      if (!systems.has(sy.id)) systems.set(sy.id, { sy, where: [br.city, br.region].filter(Boolean).join(', ') });
+    }));
+    const items = [...systems.values()].slice(0, 10);
+    ul.innerHTML = items.length ? '' : '<li>No libraries found. Try a shorter name or a city.</li>';
+    items.forEach(({ sy, where }) => {
       const li = document.createElement('li');
-      li.textContent = it.name;
-      li.onclick = () => {
-        if (!libs.some(l => l.key === it.preferredKey)) libs.push({ key: it.preferredKey, name: it.name });
+      li.innerHTML = `${esc(sy.name)} <span class="lib">${esc(where)}</span>`;
+      li.onclick = async () => {
+        li.textContent = 'Adding…';
+        let key = sy.fulfillmentId;
+        try {   // resolve to the catalogue's preferred key (also validates it)
+          const lr = await fetch(`${API}/libraries/${encodeURIComponent(sy.fulfillmentId)}`);
+          const ld = await lr.json(); if (ld.preferredKey) key = ld.preferredKey;
+        } catch (e) {}
+        if (!libs.some(l => l.key === key)) libs.push({ key, name: sy.name });
         ul.innerHTML = ''; $('libQ').value = ''; saveLibs();
       };
       ul.appendChild(li);
