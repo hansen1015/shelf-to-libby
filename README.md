@@ -9,6 +9,7 @@ Check which books on your Goodreads **Want to read** shelf your library has on *
 1. **Export your Goodreads shelf.** Sign in at [goodreads.com/review/import](https://www.goodreads.com/review/import), click **Export Library**, wait a moment, and download `goodreads_library_export.csv`.
 2. **Upload the CSV** on the page. Only books on your `to-read` shelf are used.
 3. **Add your library (or libraries).** Search by name, for example "Los Angeles Public" or "Toronto", and click the result. Add every library you have a card for. Your choices are remembered in your browser.
+   Your book list and last results are remembered too, so next time you can skip steps 1 and 2.
 4. **Click "Check my to-read list".** For each book you'll see:
    - **Available now**: you can borrow it today.
    - **N on hold · ~X d**: number of people waiting and the estimated wait in days.
@@ -25,7 +26,7 @@ Filters let you show only books available now, hide books no library has, and so
 
 ## Privacy
 
-Everything runs in your browser. Your CSV is never uploaded. The page sends only book titles/authors to OverDrive's public catalogue API (`thunder.api.overdrive.com`) to look up availability. The only thing stored is your chosen library list, in your browser's `localStorage`.
+Everything runs in your browser. Your CSV is never uploaded. The page sends only book titles/authors to OverDrive's public catalogue API (`thunder.api.overdrive.com`) to look up availability. Your chosen libraries, your to-read list (titles and authors only) and the last results are saved in your browser's `localStorage`, so they're still there next visit. Nothing is refreshed until you upload a new CSV (to replace the list) or click **Check my to-read list** (to refresh availability). **Forget saved list** deletes it.
 
 ## Limitations
 

@@ -90,6 +90,7 @@
     <h2><span class="n">3</span>Check availability</h2>
     <div class="row">
       <button id="go" disabled>Check my to-read list</button>
+      <button id="clear" class="ghost" hidden>Forget saved list</button>
       <span id="status" class="hint" style="margin:0"></span>
     </div>
     <div class="bar" id="bar" hidden><i></i></div>
@@ -122,6 +123,28 @@ const $ = id => document.getElementById(id);
 let books = [];          // {title, author, isbns[], idx}
 let libs = JSON.parse(localStorage.getItem('libs') || '[]');   // {key,name}
 let results = new Map(); // idx -> {libKey: match|null}
+let running = false, savedAt = null;
+
+function saveState() {
+  try {
+    savedAt = Date.now();
+    localStorage.setItem('shelf', JSON.stringify({ books, results: [...results], savedAt }));
+  } catch (e) {}
+}
+function loadState() {
+  try {
+    const st = JSON.parse(localStorage.getItem('shelf') || 'null');
+    if (!st || !st.books) return;
+    books = st.books; results = new Map(st.results || []); savedAt = st.savedAt;
+    $('csvInfo').innerHTML = `${books.length} books loaded from your last upload. Upload a new CSV to replace them.`;
+    if (results.size) { $('out').hidden = false; render(); }
+    showStamp();
+  } catch (e) {}
+}
+function showStamp() {
+  $('status').textContent = savedAt && results.size ? `Last checked ${new Date(savedAt).toLocaleString()}` : '';
+  $('clear').hidden = !books.length;
+}
 
 // ---------- CSV ----------
 function parseCSV(text) {
@@ -152,8 +175,10 @@ $('csv').addEventListener('change', async e => {
     idx, title: r[cT], author: r[cA],
     isbns: [cleanIsbn(r[cI13]), cleanIsbn(r[cI])].filter(Boolean)
   }));
-  $('csvInfo').textContent = `${books.length} books on your to-read shelf.`;
-  refreshGo();
+  results = new Map(); savedAt = null; $('out').hidden = true;
+  saveState();
+  $('csvInfo').textContent = `${books.length} books on your to-read shelf (saved in this browser).`;
+  showStamp(); refreshGo();
 });
 
 // ---------- Libraries ----------
@@ -253,7 +278,7 @@ $('go').onclick = async () => {
   results = new Map(); books.forEach(b => results.set(b.idx, {}));
   const jobs = []; books.forEach(b => libs.forEach(l => jobs.push([b, l])));
   let done = 0, next = 0;
-  $('go').disabled = true; $('bar').hidden = false; $('out').hidden = false;
+  running = true; $('go').disabled = true; $('bar').hidden = false; $('out').hidden = false;
   const tick = () => {
     $('bar').firstElementChild.style.width = (100 * done / jobs.length) + '%';
     $('status').textContent = `Checked ${done} / ${jobs.length}`;
@@ -267,8 +292,8 @@ $('go').onclick = async () => {
   }
   tick();
   await Promise.all(Array.from({ length: 4 }, worker));
-  $('status').textContent = `Done. ${books.length} books × ${libs.length} librar${libs.length > 1 ? 'ies' : 'y'}.`;
-  $('go').disabled = false; render();
+  running = false; saveState(); showStamp();
+  $('go').disabled = false; $('bar').hidden = true; render();
 };
 
 // ---------- Render ----------
@@ -293,7 +318,7 @@ function render() {
     const cells = libs.map(l => {
       const v = r[l.key];
       let tag;
-      if (v === undefined) tag = '<span class="tag none">…</span>';
+      if (v === undefined) tag = `<span class="tag none">${running ? '…' : 'Not checked'}</span>`;
       else if (v === null) tag = '<span class="tag none">Not found</span>';
       else if (v.error) tag = '<span class="tag none">Error</span>';
       else {
@@ -310,7 +335,17 @@ function render() {
 }
 ['fAvail', 'fOwned', 'sort'].forEach(id => $(id).addEventListener('change', render));
 
+$('clear').onclick = () => {
+  if (!confirm('Forget the saved book list and results?')) return;
+  localStorage.removeItem('shelf'); books = []; results = new Map(); savedAt = null;
+  $('out').hidden = true; $('csv').value = '';
+  $('csvInfo').textContent = 'Upload your Goodreads export. Only books on the to-read shelf are used.';
+  showStamp(); refreshGo();
+};
+
 renderLibs();
+loadState();
+refreshGo();
 </script>
 </body>
 </html>
