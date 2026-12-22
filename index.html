@@ -51,6 +51,12 @@
   .bar i { display:block; height:100%; width:0; background:var(--accent); transition:width .2s; }
   .filters label { margin-right:14px; font-size:13px; }
   details { margin-top:6px; } summary { cursor:pointer; color:var(--accent); }
+  details.buy { margin-top:8px; padding:8px 10px; background:var(--bg); border:1px solid var(--line); border-radius:8px; font-size:13px; }
+  details.buy .stores a { margin-right:12px; }
+  details.buy .offer { margin:4px 0; }
+  .price { font-weight:600; }
+  .note { color:var(--mute); font-size:12px; margin-top:6px; }
+  label.inl { font-size:13px; margin-right:12px; }
   ol { padding-left:20px; margin:8px 0 0; }
 </style>
 </head>
@@ -96,12 +102,33 @@
     <div class="bar" id="bar" hidden><i></i></div>
   </section>
 
+  <section class="card">
+    <h2><span class="n">4</span>Where to buy (optional)</h2>
+    <p class="hint" style="margin-top:0">For books no library has available now, the results get a <b>Buy a copy</b> section with links to stores that sell EPUBs.</p>
+    <div class="row" style="margin-top:8px">
+      <label class="inl">Store country
+        <select id="country"></select></label>
+    </div>
+    <details>
+      <summary>Show prices too (needs a free Google Books API key)</summary>
+      <input type="text" id="gkey" placeholder="Paste your Google Books API key" autocomplete="off" style="margin-top:8px">
+      <ol>
+        <li>Go to <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a>, create a project, and enable the <b>Books API</b>.</li>
+        <li>Under Credentials, create an <b>API key</b>.</li>
+        <li>Restrict the key to the Books API and to the website address of this page, so nobody else can use it.</li>
+        <li>Paste it above. It stays in this browser only and is sent only to Google.</li>
+      </ol>
+      <p class="hint">Prices come from Google Play Books for the country you chose. Other stores don't offer a public price lookup, so they are links only.</p>
+    </details>
+  </section>
+
   <section class="card" id="out" hidden>
     <div class="row filters" style="justify-content:space-between">
       <div>
         <label><input type="checkbox" id="fAvail"> Available now only</label>
         <label><input type="checkbox" id="fOwned"> Hide books no library has</label>
       </div>
+      <button id="priceAll" class="ghost" title="Look up Google Play Books prices for every book that isn't available now">Find prices</button>
       <select id="fmt">
         <option value="all">eBooks + audiobooks</option>
         <option value="ebook">eBooks only</option>
@@ -366,9 +393,117 @@ function render() {
       });
       return lines.join('');
     }).join('');
-    return `<tr><td class="book"><div class="t">${esc(b.title)}</div><div class="a">${esc(b.author)}</div></td><td class="cell">${cells}</td></tr>`;
+    return `<tr><td class="book"><div class="t">${esc(b.title)}</div><div class="a">${esc(b.author)}</div></td><td class="cell">${cells}${buyBlock(b)}</td></tr>`;
   }).join('');
 }
+// ---------- Where to buy ----------
+const COUNTRIES = { SG:'Singapore', US:'United States', GB:'United Kingdom', AU:'Australia', CA:'Canada', NZ:'New Zealand',
+  IE:'Ireland', MY:'Malaysia', IN:'India', PH:'Philippines', HK:'Hong Kong', ZA:'South Africa', DE:'Germany', FR:'France',
+  NL:'Netherlands', JP:'Japan' };
+let prices = {};                    // "title|author|CC" -> {t, offers|error}
+try { prices = JSON.parse(localStorage.getItem('prices') || '{}'); } catch (e) {}
+const openBuy = new Set();
+const priceKey = b => `${b.title}|${b.author}|${$('country').value}`;
+const PRICE_TTL = 3 * 24 * 3600 * 1000;
+
+(function initCountry() {
+  const guess = ((navigator.language || '').split('-')[1] || '').toUpperCase();
+  const saved = localStorage.getItem('country');
+  $('country').innerHTML = Object.entries(COUNTRIES).map(([c, n]) => `<option value="${c}">${n}</option>`).join('');
+  $('country').value = saved || (COUNTRIES[guess] ? guess : 'US');
+  $('gkey').value = localStorage.getItem('gkey') || '';
+})();
+
+// A book needs a "buy" option when every library was checked and none has the wanted format available now.
+function needsBuy(b) {
+  const r = results.get(b.idx); if (!r || !libs.length) return false;
+  if (libs.some(l => r[l.key] === undefined)) return false;
+  return score(b) !== -1;
+}
+function storeLinks(b) {
+  const q = encodeURIComponent(`${b.title.split(/[:(]/)[0].trim()} ${b.author}`);
+  return [
+    ['Kobo', `https://www.kobo.com/ww/en/search?query=${q}`],
+    ['Google Play Books', `https://play.google.com/store/search?q=${q}&c=books`],
+    ['eBooks.com', `https://www.ebooks.com/en-us/search/?q=${q}`]
+  ].map(([n, u]) => `<a href="${u}" target="_blank" rel="noopener">${n}</a>`).join('');
+}
+function offersHtml(b) {
+  const pr = prices[priceKey(b)];
+  if (!$('gkey').value.trim()) return '<div class="note">Add a Google Books API key in step 4 to see prices here.</div>';
+  if (!pr) return '<div class="note">Open to look up prices…</div>';
+  if (pr.pending) return '<div class="note">Looking up prices…</div>';
+  if (pr.error) return `<div class="note">Price lookup failed: ${esc(pr.error)}</div>`;
+  if (!pr.offers.length) return `<div class="note">Google Play Books doesn't list this as an eBook for sale in ${esc(COUNTRIES[$('country').value])}.</div>`;
+  return pr.offers.slice(0, 3).map(o => `<div class="offer"><span class="price">${esc(o.cur)} ${o.price.toFixed(2)}</span>
+    · Google Play Books${o.epub ? ' · EPUB listed' : ''} · <a href="${esc(o.link)}" target="_blank" rel="noopener">View / buy</a>
+    <span class="lib">${esc(o.title)}</span></div>`).join('') +
+    `<div class="note">Price checked ${new Date(pr.t).toLocaleDateString()}.</div>`;
+}
+function buyBlock(b) {
+  if (!needsBuy(b)) return '';
+  const pr = prices[priceKey(b)];
+  const cheapest = pr && pr.offers && pr.offers[0] ? ` <span class="price">· from ${esc(pr.offers[0].cur)} ${pr.offers[0].price.toFixed(2)}</span>` : '';
+  return `<details class="buy" data-idx="${b.idx}"${openBuy.has(b.idx) ? ' open' : ''}>
+    <summary>Buy a copy${cheapest}</summary>
+    <div class="stores">${storeLinks(b)}</div>
+    ${offersHtml(b)}
+    <div class="note">Stores often let you download the purchase as an .acsm file (open it in Adobe Digital Editions) or a plain .epub. Whether that is offered depends on the publisher, so check the store page before buying.</div>
+  </details>`;
+}
+async function fetchPrice(b) {
+  const key = $('gkey').value.trim(), cc = $('country').value, k = priceKey(b);
+  if (!key) return;
+  const cached = prices[k];
+  if (cached && !cached.pending && !cached.error && Date.now() - cached.t < PRICE_TTL) return;
+  prices[k] = { pending: true };
+  const bt = mainTitle(b.title), bl = lastName(b.author);
+  const search = async q => {
+    const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&country=${cc}&maxResults=20&printType=books&key=${encodeURIComponent(key)}`;
+    const r = await fetch(url);
+    const d = await r.json();
+    if (d.error) throw new Error(d.error.code === 429 ? 'Google rate limit, try again later' : d.error.message || r.status);
+    return (d.items || []).filter(i => i.saleInfo && i.saleInfo.isEbook && i.saleInfo.saleability === 'FOR_SALE').filter(i => {
+      const v = i.volumeInfo || {};
+      const ids = (v.industryIdentifiers || []).map(x => x.identifier);
+      return b.isbns.some(x => ids.includes(x)) ||
+        (mainTitle(v.title) === bt && (v.authors || []).some(a => norm(a).includes(bl)));
+    }).map(i => ({
+      price: (i.saleInfo.retailPrice || i.saleInfo.listPrice).amount, cur: (i.saleInfo.retailPrice || i.saleInfo.listPrice).currencyCode,
+      link: i.saleInfo.buyLink || i.volumeInfo.infoLink, title: i.volumeInfo.title,
+      epub: !!(i.accessInfo && i.accessInfo.epub && i.accessInfo.epub.isAvailable)
+    }));
+  };
+  try {
+    let offers = [];
+    if (b.isbns[0]) offers = await search(`isbn:${b.isbns[0]}`);
+    if (!offers.length) offers = await search(`intitle:"${b.title.split(/[:(]/)[0].trim()}" inauthor:"${bl}"`);
+    offers.sort((x, y) => x.price - y.price);
+    prices[k] = { t: Date.now(), offers };
+  } catch (e) { prices[k] = { t: Date.now(), error: String(e.message || e) }; }
+  try { localStorage.setItem('prices', JSON.stringify(prices)); } catch (e) {}
+}
+$('rows').addEventListener('toggle', async e => {
+  const d = e.target; if (!d.classList || !d.classList.contains('buy')) return;
+  const idx = +d.dataset.idx;
+  if (!d.open) { openBuy.delete(idx); return; }
+  if (openBuy.has(idx)) return;
+  openBuy.add(idx);
+  const b = books[idx]; if (!b || !$('gkey').value.trim()) return;
+  const job = fetchPrice(b);   // marks the entry as pending synchronously
+  render(); await job; render();
+}, true);
+$('priceAll').onclick = async () => {
+  if (!$('gkey').value.trim()) { alert('Add a Google Books API key in step 4 first.'); return; }
+  const todo = books.filter(needsBuy); let i = 0;
+  $('priceAll').disabled = true;
+  const worker = async () => { while (i < todo.length) { await fetchPrice(todo[i++]); render(); await sleep(250); } };
+  await Promise.all([worker(), worker()]);
+  $('priceAll').disabled = false; render();
+};
+$('country').addEventListener('change', () => { localStorage.setItem('country', $('country').value); openBuy.clear(); render(); });
+$('gkey').addEventListener('change', () => { localStorage.setItem('gkey', $('gkey').value.trim()); render(); });
+
 // Remember filter and sort settings
 const SETTING_IDS = ['fAvail', 'fOwned', 'sort', 'fmt'];
 function loadSettings() {
